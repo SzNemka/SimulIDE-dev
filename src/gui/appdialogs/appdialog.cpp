@@ -6,6 +6,7 @@
  ***( see copyright.txt file at root folder )*******************************/
 
 #include <math.h>
+#include <QAbstractItemView>
 
 #include "appdialog.h"
 #include "mainwindow.h"
@@ -26,19 +27,27 @@ AppDialog::AppDialog( QWidget* parent )
 
     // App Settings
     m_scale = MainWindow::self()->fontScale();
+    for( QComboBox* box : { language, theme } ) // Fit to (translated) items
+    {
+        box->setMinimumWidth( 80*m_scale );
+        box->setMaximumWidth( QWIDGETSIZE_MAX );
+        box->setSizeAdjustPolicy( QComboBox::AdjustToContents );
+    }
     language->setCurrentIndex( (int)MainWindow::self()->lang() );
-    language->setFixedWidth( 80*m_scale );
     theme->setCurrentIndex( (int)ThemeManager::self()->theme() );
-    theme->setFixedWidth( 80*m_scale );
     fontName->setCurrentText( MainWindow::self()->defaultFontName() );
-    fontName->setFixedWidth( 80*m_scale );
+    fontName->setFixedWidth( 150*m_scale );
+    fontName->view()->setMinimumWidth( fontName->view()->sizeHintForColumn( 0 )+20 ); // Show full font names
     fontScale->setValue( m_scale );
     fontScale->setFixedWidth( 80*m_scale );
     userPath->setText( MainWindow::self()->userPath() );
     autoUpdate->setChecked( MainWindow::self()->autoupdate() );
 
     // Circuit Settings
-    drawGrid->setChecked( Circuit::self()->drawGrid() );
+    gridType->setCurrentIndex( Circuit::self()->gridType() );
+    int gSize = Circuit::self()->gridSize();
+    gridSize->setCurrentIndex( gSize==4 ? 0 : gSize==16 ? 2 : gSize==32 ? 3 : 1 );
+    gridSize->setEnabled( Circuit::self()->gridType() != Circuit::gridNone );
     showScroll->setChecked( CircuitView::self()->showScroll() );
     animate_logic->setChecked( Circuit::self()->animateLogic() );
     animate_curr->setChecked( Circuit::self()->animateCurr() );
@@ -48,6 +57,7 @@ AppDialog::AppDialog( QWidget* parent )
     fps->setValue( Simulator::self()->fps() );
     backup->setValue( Circuit::self()->autoBck() );
     undo_steps->setValue( Circuit::self()->undoSteps() );
+    recent_circuits->setValue( CircuitWidget::self()->recentCount() );
 
     // Simulation Settings
     m_blocked = true;
@@ -163,9 +173,15 @@ void AppDialog::on_autoUpdate_toggled( bool updt )
 
 // Circuit Settings ----------------------------
 
-void AppDialog::on_drawGrid_toggled( bool draw )
+void AppDialog::on_gridType_currentIndexChanged( int index )
 {
-    Circuit::self()->setDrawGrid( draw );
+    Circuit::self()->setGridType( index );
+    gridSize->setEnabled( index != Circuit::gridNone );
+}
+
+void AppDialog::on_gridSize_currentIndexChanged( int index )
+{
+    Circuit::self()->setGridSize( 4 << index );
 }
 void AppDialog::on_showScroll_toggled( bool show )
 {
@@ -215,6 +231,11 @@ void AppDialog::on_backup_valueChanged( int secs )
 void AppDialog::on_undo_steps_valueChanged( int steps )
 {
     Circuit::self()->setUndoSteps( steps );
+}
+
+void AppDialog::on_recent_circuits_valueChanged( int n )
+{
+    CircuitWidget::self()->setRecentCount( n );
 }
 
 // Simulation Settings ----------------------

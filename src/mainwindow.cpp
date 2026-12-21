@@ -14,7 +14,7 @@
 #include <QMessageBox>
 #include <QSplitter>
 #include <QLineEdit>
-#include <QPushButton>
+#include <QTimer>
 #include <QTextStream>
 #include <QDebug>
 #include <QStyleFactory>
@@ -183,39 +183,40 @@ void MainWindow::writeSettings()
 
 QString MainWindow::loc()
 {
+    if( m_lang == Azerbaijani ) return "az";
     if( m_lang == Chinese )    return "zh_CN";
-    if( m_lang == Czech )      return "cz";
-    //if( m_lang == Dutch )      return "nl";
-    //if( m_lang == French )     return "fr";
-    if( m_lang == German )     return "de";
-    //if( m_lang == Italian )    return "it";
-    //if( m_lang == Russian )    return "ru";
-    if( m_lang == Spanish )    return "es";
-    //if( m_lang == Portuguese ) return "pt_PT";
-    if( m_lang == Pt_Brasil )  return "pt_BR";
-    //if( m_lang == Slovak )     return "sk";
-    //if( m_lang == Turkish )    return "tr";
     if( m_lang == Traditional_Chinese ) return "zh_TW";
-
+    if( m_lang == Czech )      return "cz";
+    if( m_lang == Dutch )      return "nl";
+    if( m_lang == French )     return "fr";
+    if( m_lang == German )     return "de";
+    if( m_lang == Italian )    return "it";
+    if( m_lang == Russian )    return "ru";
+    if( m_lang == Slovak )     return "sk";
+    if( m_lang == Spanish )    return "es";
+    if( m_lang == Portuguese ) return "pt_PT";
+    if( m_lang == Pt_Brasil )  return "pt_BR";
+    if( m_lang == Turkish )    return "tr";
     return "en";
 }
 
 void MainWindow::setLoc( QString loc )
 {
     Langs lang = English;
-    if     ( loc == "zh_CN" ) lang = Chinese;
+    if     ( loc == "az" )    lang = Azerbaijani;
+    else if( loc == "zh_CN" ) lang = Chinese;
     else if( loc == "zh_TW" ) lang = Traditional_Chinese;
     else if( loc == "cz" )    lang = Czech;
-    //else if( loc == "nl" )    lang = Dutch;
-    //else if( loc == "fr" )    lang = French;
+    else if( loc == "nl" )    lang = Dutch;
+    else if( loc == "fr" )    lang = French;
     else if( loc == "de" )    lang = German;
-    //else if( loc == "it" )    lang = Italian;
-    //else if( loc == "ru" )    lang = Russian;
+    else if( loc == "it" )    lang = Italian;
+    else if( loc == "ru" )    lang = Russian;
+    else if( loc == "sk" )    lang = Slovak;
     else if( loc == "es" )    lang = Spanish;
-    //else if( loc == "pt_PT" ) lang = Portuguese;
+    else if( loc == "pt_PT" ) lang = Portuguese;
     else if( loc == "pt_BR" ) lang = Pt_Brasil;
-    //else if( loc == "sk" )    lang = Slovak;
-    //else if( loc == "tr" )    lang = Turkish;
+    else if( loc == "tr" )    lang = Turkish;
 
     m_lang = lang;
 }
@@ -280,18 +281,15 @@ void MainWindow::createWidgets()
     m_searchComponent->setFont( font );
     m_searchComponent->setFixedHeight( 24*m_fontScale );
     m_searchComponent->setPlaceholderText( " "+tr("Search Components"));
+    m_searchComponent->setClearButtonEnabled( true );
     searchLayout->addWidget( m_searchComponent );
-    connect( m_searchComponent, SIGNAL( editingFinished() ),
-             this,              SLOT(   searchChanged() ) );
 
-    m_clearButton = new QPushButton( this );
-    m_clearButton->setFixedSize( 24*m_fontScale, 24*m_fontScale );
-    m_clearButton->setIcon( QIcon(":/remove.svg") );
-    m_clearButton->setToolTip( tr("Clear search"));
-
-    searchLayout->addWidget( m_clearButton );
-    connect( m_clearButton, SIGNAL( clicked() ),
-             this,          SLOT(   clearSearch()) );
+    m_searchTimer = new QTimer( this );           // Search while typing, after a short pause
+    m_searchTimer->setSingleShot( true );
+    m_searchTimer->setInterval( 150 );
+    connect( m_searchTimer, &QTimer::timeout, this, &MainWindow::searchChanged );
+    connect( m_searchComponent, &QLineEdit::textChanged, m_searchTimer, [this](){ m_searchTimer->start(); } );
+    connect( m_searchComponent, &QLineEdit::returnPressed, this, [this](){ m_searchTimer->stop(); searchChanged(); } );
 
     listLayout->addLayout( searchLayout );
 
@@ -324,16 +322,9 @@ void MainWindow::createWidgets()
 
 void MainWindow::updateIcons()
 {
-    m_clearButton->setIcon( ThemeManager::self()->icon(":/remove.svg") );
     m_sidepanel->setTabIcon( 0, ThemeManager::self()->icon(":/ic2.png") );
     m_sidepanel->setTabIcon( 1, ThemeManager::self()->icon(":/complib.svg") );
     m_sidepanel->setTabIcon( 2, ThemeManager::self()->icon(":/files.svg") );
-}
-
-void MainWindow::clearSearch()
-{
-    m_searchComponent->clear();
-    searchChanged();
 }
 
 void MainWindow::searchChanged()

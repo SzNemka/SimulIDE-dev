@@ -5,7 +5,9 @@
  *                                                                         *
  ***( see copyright.txt file at root folder )*******************************/
 
+#include <algorithm>
 #include <QApplication>
+#include <QToolTip>
 
 #include "thememanager.h"
 #include "mainwindow.h"
@@ -48,7 +50,7 @@ ThemeManager::ThemeManager()
 
     palette.setColor( QPalette::Active  , QPalette::WindowText  , QColor( 0xfff0f0f0 ) );
     palette.setColor( QPalette::Inactive, QPalette::WindowText  , QColor( 0xffd0d0d0 ) );
-    //palette.setColor( QPalette::Disabled, QPalette::WindowText  , QColor( 0xff505050 ) );
+    palette.setColor( QPalette::Disabled, QPalette::WindowText  , QColor( 0xff707070 ) );
     palette.setColor( QPalette::Active  , QPalette::Text        , QColor( 0xfff0f0e0 ) );
     palette.setColor( QPalette::Inactive, QPalette::Text        , QColor( 0xffd0d0c0 ) );
     palette.setColor( QPalette::Disabled, QPalette::Text        , QColor( 0xff606060 ) );
@@ -65,14 +67,21 @@ ThemeManager::ThemeManager()
 
     //palette.setColor( QPalette::Shadow         , QColor( 0xff000000 ) );
     //palette.setColor( QPalette::AlternateBase  , QColor( 0xff141414 ) );
-    //palette.setColor( QPalette::ToolTipBase    , QColor( 0xffffffdc ) );
-    //palette.setColor( QPalette::ToolTipText    , QColor( 0xff000000 ) );
-    //palette.setColor( QPalette::PlaceholderText, QColor( 0xffffffff ) );
+    palette.setColor( QPalette::ToolTipBase    , QColor( 0xff3c3c46 ) );
+    palette.setColor( QPalette::ToolTipText    , QColor( 0xffe8e8e0 ) );
+    palette.setColor( QPalette::PlaceholderText, QColor( 0xff808080 ) );
+    palette.setColor( QPalette::Link           , QColor( 0xff64aaff ) );
+    palette.setColor( QPalette::LinkVisited    , QColor( 0xffb48cff ) );
 
     //palette.setColor( QPalette::Active, QPalette::Highlight, QColor( 0xff2828ff ) );
     //palette.setColor( QPalette::Disabled, QPalette::Window, QColor( 0xff282828 ) ); // Disabled icons
 
     m_darkPalette = palette;
+
+    m_lightToolTip = QToolTip::palette();    // Tooltips have their own palette
+    m_darkToolTip  = m_lightToolTip;
+    m_darkToolTip.setColor( QPalette::ToolTipBase, palette.color( QPalette::ToolTipBase ) );
+    m_darkToolTip.setColor( QPalette::ToolTipText, palette.color( QPalette::ToolTipText ) );
 }
 ThemeManager::~ThemeManager(){}
 
@@ -83,6 +92,7 @@ void ThemeManager::setTheme( Theme theme )
     m_isDark = m_currentTheme == Theme::Dark;
 
     QApplication::setPalette( m_isDark ? m_darkPalette : m_lightPalette );
+    QToolTip::setPalette( m_isDark ? m_darkToolTip : m_lightToolTip );
 
     ComponentList::self()->setTheme( m_isDark );
     CircuitWidget::self()->updateIcons();
@@ -92,7 +102,43 @@ void ThemeManager::setTheme( Theme theme )
     for( uint i=0; i<m_colors.size(); ++i )
         m_colors[i] = m_isDark? m_darkColors[i] : m_lightColors[i];
 
+    for( auto it = m_themeCallbacks.begin(); it != m_themeCallbacks.end(); )
+    {
+        if( it->first.isNull() ) { it = m_themeCallbacks.erase( it ); continue; } // Owner deleted
+        it->second();
+        ++it;
+    }
     Circuit::self()->update();
+}
+
+void ThemeManager::setTextColor( QWidget* w, QColor light, QColor dark )
+{
+    QColor c = color( light, dark );
+    QPalette p = w->palette();
+    for( QPalette::ColorGroup g : { QPalette::Active, QPalette::Inactive } )
+    {
+        p.setColor( g, QPalette::WindowText, c );
+        p.setColor( g, QPalette::Text      , c );
+    }
+    w->setPalette( p );
+}
+
+QString ThemeManager::backStyle( QColor back )
+{
+    int luma = ( 299*back.red() + 587*back.green() + 114*back.blue() )/1000; // Perceived brightness
+    QColor text = luma > 140 ? QColor( Qt::black ) : QColor( Qt::white );
+    return "background-color:"+back.name()+"; color:"+text.name()+";";
+}
+
+void ThemeManager::onThemeChange( QObject* owner, std::function<void()> f )
+{
+    // Remove callbacks of deleted owners
+    auto isDead = []( const ThemeCallback& cb ){ return cb.first.isNull(); };
+    m_themeCallbacks.erase( std::remove_if( m_themeCallbacks.begin(), m_themeCallbacks.end(), isDead ),
+                            m_themeCallbacks.end() );
+
+    m_themeCallbacks.push_back( { QPointer<QObject>( owner ), f } );
+    f();
 }
 
 uint32_t* ThemeManager::getColorPtr( uint index )

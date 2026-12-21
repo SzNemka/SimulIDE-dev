@@ -10,6 +10,8 @@
 #include <QMainWindow>
 #include <QDir>
 
+class QTimer;
+
 class ComponentList;
 class CircuitWidget;
 class EditorWindow;
@@ -24,19 +26,20 @@ class ThemeManager;
 
 enum Langs {
     English = 0,
+    Azerbaijani,
     Chinese,
     Traditional_Chinese,
     Czech,
-//    Dutch,
-//    French,
+    Dutch,
+    French,
     German,
-//    Italian,
-//    Russian,
+    Italian,
+    Russian,
+    Slovak,
     Spanish,
-//    Portuguese,
+    Portuguese,
     Pt_Brasil,
-//    Slovak,
-//    Turkish
+    Turkish
 };
 
 class MainWindow : public QMainWindow
@@ -100,7 +103,6 @@ class MainWindow : public QMainWindow
 
     private slots:
         void searchChanged();
-        void clearSearch();
 
     private:
         void createWidgets();
@@ -136,7 +138,7 @@ class MainWindow : public QMainWindow
         ComponentList* m_components;
         QWidget*       m_listWidget;
         QLineEdit*     m_searchComponent;
-        QPushButton*   m_clearButton;
+        QTimer*        m_searchTimer;
         FileWidget*    m_fileTree;
         EditorWindow*  m_editor;
         QTabWidget*    m_sidepanel;
