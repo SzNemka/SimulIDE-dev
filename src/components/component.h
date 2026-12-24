@@ -80,6 +80,9 @@ class MAINMODULE_EXPORT Component : public CompBase, public QGraphicsItem, publi
 
         bool isGraphical() { return m_graphical; }
 
+        bool locked() { return m_locked; }
+        virtual void setLocked( bool l );
+
         QPointF boardPos() { return m_boardPos; }
         void    setBoardPos( QPointF pos ) { m_boardPos = pos; }
 
@@ -130,6 +133,7 @@ class MAINMODULE_EXPORT Component : public CompBase, public QGraphicsItem, publi
         virtual void setBackground( QString bck );
 
         virtual void registerEnode( eNode*, int n=-1 ) {;}
+        virtual QVector<Pin*> jointPins( Pin* ) { return QVector<Pin*>(); } // Pins joined to this Pin (Node, Tunnel...)
 
         virtual void pinMessage( int ){;}
 
@@ -163,6 +167,7 @@ class MAINMODULE_EXPORT Component : public CompBase, public QGraphicsItem, publi
         int m_linkNumber;
 
  static bool m_boardMode;
+ static int  s_fileRev; // Revision of the file being loaded (0 = current format)
 
         virtual void contextMenu( QGraphicsSceneContextMenuEvent* event, QMenu* menu );
         virtual void rotateCW();
@@ -199,6 +204,7 @@ class MAINMODULE_EXPORT Component : public CompBase, public QGraphicsItem, publi
         bool m_crashed;
         bool m_hidden;
         bool m_moveFree;
+        bool m_locked;      // Can't be moved, rotated or flipped by user
         bool m_ansiSymbol;
 
         QPointF m_boardPos;

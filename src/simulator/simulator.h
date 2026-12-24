@@ -33,6 +33,7 @@ class Socket;
 class eNode;
 class CircMatrix;
 class QemuDevice;
+class Pin;
 
 class MAINMODULE_EXPORT Simulator : public QObject
 {
@@ -52,6 +53,7 @@ class MAINMODULE_EXPORT Simulator : public QObject
         void startSim( bool paused=false );
         void pauseSim();
         void resumeSim();
+        void waitThread();
         void stopSim();
 
         void setWarning( int warning ) { m_warning = warning; }
@@ -116,6 +118,9 @@ class MAINMODULE_EXPORT Simulator : public QObject
         void resetSim();
         void runCircuit();
         inline void solveCircuit();
+        void updateCurrents();
+        bool solveJoint( const QVector<Pin*>& joint );
+        void forceCurrent( const QList<QVector<Pin*>>& joints );
         inline void solveMatrix();
 
         inline void clearEventList();

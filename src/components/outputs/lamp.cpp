@@ -130,7 +130,9 @@ void Lamp::updateBright()
 
     if( m_lastPeriod > psPF/2 ) // Update 2 times per frame
     {
-        m_avgCurrent = m_totalCurrent/m_lastPeriod;
+        double current = m_totalCurrent/m_lastPeriod;
+        double heating = 1-exp( -m_lastPeriod/1e11 ); // Filament thermal inertia: 100 ms time constant
+        m_avgCurrent += (current-m_avgCurrent)*heating;
         m_brightness = pow( m_avgCurrent/m_maxCurrent, 1.0/2.0 );
 
         m_totalCurrent  = 0;
@@ -156,9 +158,8 @@ void Lamp::paint( QPainter* p, const QStyleOptionGraphicsItem* o, QWidget* w )
     }else{
         if( m_intensity > 25 )
         {
-            m_intensity += 15;       // Set a Minimun Bright
-            if( m_intensity > 255 ) m_intensity = 255;
-            color = QColor( m_intensity, m_intensity, m_intensity*0.85 );
+            int bright = qMin( m_intensity+15, 255u ); // Set a Minimun Bright
+            color = QColor( bright, bright, bright*0.85 );
         }
         else color = QColor( 25, 25, 100 );
     }

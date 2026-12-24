@@ -163,10 +163,11 @@ void IoPin::setPinMode( pinMode_t mode )
             m_vddAdmit = 0;
             break;
         case source:
-            m_hasCurrent = true;
             m_vddAdmit = high_imp;
             m_gndAdmit = low_imp;
             m_outState = true;
+            m_admit = 1/cero_doub;
+            ePin::stampAdmitance( m_admit );
             break;
     }
     if( m_pinMode > input ) IoPin::setOutState( m_outState );
@@ -216,16 +217,23 @@ void IoPin::setOutState( bool high ) // Set Output to Hight or Low
 void IoPin::setStateZ( bool z )
 {
     m_stateZ = z;
-    if( z ){
-        //m_gndAdmit = 1/m_openImp;
-        //updtState();
-        m_outVolt = m_outLowV;
-        setImpedance( m_openImp );
-    }else {
+    if( z ) stampZ();
+    else {
         pinMode_t pm = m_pinMode; // Force old pinMode
         m_pinMode = undef_mode;
         setPinMode( pm );
 }   }
+
+void IoPin::stampZ() // High impedance: output driver off, keep pullup/pulldown
+{
+    double vddAdmit = m_vddAdmEx;
+    double gndAdmit = 1/m_openImp + m_gndAdmEx;
+    double current  = m_outHighV*vddAdmit + m_outLowV*gndAdmit;
+    m_admit   = vddAdmit + gndAdmit;
+    m_outVolt = current/m_admit;
+    ePin::stampAdmitance( m_admit );
+    ePin::stampCurrent( current );
+}
 
 double IoPin::getVoltage()
 {
@@ -238,7 +246,8 @@ void IoPin::setPullup( double p ) // previous 1e5
     if( p > 0 ) m_vddAdmEx = 1/p;
     else        m_vddAdmEx = 0;
 
-    if( m_pinMode < output || m_stateZ ) updtState();
+    if     ( m_stateZ )           stampZ();
+    else if( m_pinMode < output ) updtState();
     update();
 }
 
@@ -247,7 +256,8 @@ void IoPin::setPulldown( double p )
     if( p > 0 ) m_gndAdmEx = 1 / p;
     else        m_gndAdmEx = 0;
 
-    if( m_pinMode < output || m_stateZ ) updtState();
+    if     ( m_stateZ )           stampZ();
+    else if( m_pinMode < output ) updtState();
     update();
 }
 
@@ -285,18 +295,14 @@ void IoPin::setOpenImp( double imp )
 {
     m_openImp = imp;
 
-    if( m_pinMode == output && m_stateZ )
-    {
-        setImpedance( m_openImp );
-    }
+    if( m_stateZ ) stampZ();
 }
 
 void IoPin::setUserInverted( bool invert )
 {
     if( invert == m_inverted ) return;
-    Simulator::self()->pauseSim();
+    Simulator::self()->waitThread();
     IoPin::setInverted( invert );
-    Simulator::self()->resumeSim();
 }
 
 void IoPin::setInverted( bool invert )
@@ -314,27 +320,6 @@ void IoPin::stampAll()
 {
     ePin::stampAdmitance( m_admit );
     stampVolt( m_outVolt );
-}
-
-double IoPin::getCurrent()
-{
-    m_current = 0;
-    if( !m_enode ) return 0;
-
-    //double current = m_current;
-
-    double volt = m_enode->getVolt();
-    //double volt1 = m_outVolt-volt;
-    //double current = volt1*m_admit;
-
-    switch( m_pinMode )
-    {
-        case input:  m_current = volt*m_admit; break;
-        case output:
-        case openCo: m_current = (m_outVolt-volt)*m_admit; break;
-        default: break;
-    }
-    return m_current;
 }
 
 void IoPin::contextMenuEvent( QGraphicsSceneContextMenuEvent* event )

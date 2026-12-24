@@ -46,11 +46,16 @@ QList<ComProperty*> IoComponent::familyProps()
     {
         new StrProp<IoComponent>("Family", tr("Logic Family"), m_families.keys().join(",")
                                  , this, &IoComponent::family, &IoComponent::setFamily, 0,"enum" ),
-
-        new DoubProp<IoComponent>("SupplyV", tr("Supply Voltage"), "V"
-                                  , this, &IoComponent::supplyV, &IoComponent::setSupplyV ),
     };
-    return props;
+    return props + supplyProps();
+}
+
+QList<ComProperty*> IoComponent::supplyProps()
+{
+    return {
+        new DoubProp<IoComponent>("SupplyV", tr("Supply Voltage"), "V"
+                                 , this, &IoComponent::supplyV, &IoComponent::setSupplyV )
+    };
 }
 
 QList<ComProperty*> IoComponent::inputProps()
@@ -268,11 +273,10 @@ void IoComponent::setInputImp( double imp )
     if( m_inpImp == imp ) return;
     m_inpImp = imp;
 
-    Simulator::self()->pauseSim();
+    Simulator::self()->waitThread();
     for( IoPin* pin : m_inpPin )   pin->setInputImp( imp );
     for( IoPin* pin : m_outPin )   pin->setInputImp( imp );
     for( IoPin* pin : m_otherPin ) pin->setInputImp( imp );
-    Simulator::self()->resumeSim();
 }
 
 void IoComponent::setOutImp( double imp )
@@ -282,22 +286,20 @@ void IoComponent::setOutImp( double imp )
     if( m_outImp == imp ) return;
     m_outImp = imp;
 
-    Simulator::self()->pauseSim();
+    Simulator::self()->waitThread();
     for( IoPin* pin : m_inpPin )   pin->setOutputImp( imp );
     for( IoPin* pin : m_outPin )   pin->setOutputImp( imp );
     for( IoPin* pin : m_otherPin ) pin->setOutputImp( imp );
-    Simulator::self()->resumeSim();
 }
 
 void IoComponent::setOpenImp( double imp )
 {
     m_openImp = imp;
 
-    Simulator::self()->pauseSim();
+    Simulator::self()->waitThread();
     for( IoPin* pin : m_inpPin )   pin->setOpenImp( imp );
     for( IoPin* pin : m_outPin )   pin->setOpenImp( imp );
     for( IoPin* pin : m_otherPin ) pin->setOpenImp( imp );
-    Simulator::self()->resumeSim();
 }
 
 void IoComponent::setInvertOuts( bool invert )
@@ -305,10 +307,9 @@ void IoComponent::setInvertOuts( bool invert )
     //if( m_inpvOutputs == invert ) return;
     m_invOutputs = invert;
 
-    Simulator::self()->pauseSim();
+    Simulator::self()->waitThread();
     for( IoPin* pin : m_outPin ) pin->setInverted( invert );
     Circuit::self()->update();
-    Simulator::self()->resumeSim();
 }
 
 void IoComponent::setInvertInps( bool invert )
@@ -316,24 +317,22 @@ void IoComponent::setInvertInps( bool invert )
     //if( m_inpvInputs == invert ) return;
     m_invInputs = invert;
 
-    Simulator::self()->pauseSim();
+    Simulator::self()->waitThread();
     for( IoPin* pin : m_inpPin ) pin->setInverted( invert );
     Circuit::self()->update();
-    Simulator::self()->resumeSim();
 }
 
 void IoComponent::setOpenCol( bool op )
 {
     if( m_openCol == op ) return;
     m_openCol = op;
-    Simulator::self()->pauseSim();
+    Simulator::self()->waitThread();
     for( IoPin* pin : m_outPin )
     {
         if( op ) pin->setPinMode( openCo );
         else     pin->setPinMode( output );
     }
     Circuit::self()->update();
-    Simulator::self()->resumeSim();
 }
 
 void IoComponent::setInpPullups( double p )

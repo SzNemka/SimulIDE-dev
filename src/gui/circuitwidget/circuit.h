@@ -52,6 +52,9 @@ class Circuit : public QGraphicsScene
         bool ansiSymbols() { return m_ansiSymbols; }
         void setAnsiSymbols( bool an );
 
+        bool showLinks() { return m_showLinks; }
+        void setShowLinks( bool show );
+
         int sceneWidth() { return m_sceneWidth; }
         void setSceneWidth( int w );
 
@@ -132,6 +135,7 @@ class Circuit : public QGraphicsScene
 
         void addPin( Pin* pin, QString pinId ) { m_pinMap[ pinId ] = pin; m_LdPinMap[ pinId ] = pin; }
         void remPin( QString pinId ) { m_pinMap.remove( pinId ); }
+        void delPin( Pin* pin, QString pinId ) { remPin( pinId ); if( m_LdPinMap.value( pinId ) == pin ) m_LdPinMap.remove( pinId ); }
         void updatePin( ePin* epin, QString oldId, QString newId );
         Pin* getPin( QString pin ){ return m_pinMap.value( pin ); }
 
@@ -145,6 +149,8 @@ class Circuit : public QGraphicsScene
         void setFilePath( QString f ) { m_filePath = f; }
 
         bool saveString( QString fileName, QString doc );
+        bool convertSimu( QString &doc );
+        void showNotLoaded();
         QString circuitToString();
 
         int circuitRev() { return m_circRev; }
@@ -208,6 +214,7 @@ class Circuit : public QGraphicsScene
         bool m_animateLogic;
         bool m_animateCurr;
         bool m_ansiSymbols;
+        bool m_showLinks;
         bool m_changed;
         bool m_busy;
         bool m_undo;
@@ -263,8 +270,12 @@ class Circuit : public QGraphicsScene
         QList<Component*> m_oldComps;
         QList<Node*>      m_oldNodes;
         QMap<CompBase*, QString> m_compStrMap;
+        QMap<Component*, QString> m_oldLinks;  // Links of each linker at beginUndoStep()
+        QStringList m_restoreLinks;            // Linkers to be linked again at end of undo/redo
 
         QList<Component*> m_linkers;
+
+        QStringList m_notLoaded; // Components in file not available in this version
 
         uint32_t* m_background;
         uint32_t* m_foreground;

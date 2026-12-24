@@ -29,6 +29,7 @@
 
 int  Component::m_error = 0;
 bool Component::m_boardMode = false;
+int  Component::s_fileRev = 0;
 
 Component::Component( QString type, QString id )
          : CompBase( type, id )
@@ -52,6 +53,7 @@ Component::Component( QString type, QString id )
     m_showId     = false;
     m_showVal    = false;
     m_moving     = false;
+    m_locked     = false;
     m_isMainComp = false;
     m_hidden     = false;
     m_crashed    = false;
@@ -153,9 +155,15 @@ void Component::setup()
     {
         QStringList pinList = m_invertedPins.split(",");
 
+        // Files saved before Rev 250602 list only the pins toggled on top of
+        // the inversion set by properties (Inverted, Invert_Inputs, Reset_Inverted...)
+        // and by component defaults. Newer files list all inverted pins.
+        bool oldFormat = s_fileRev > 0 && s_fileRev < 250602;
+
         for( Pin* pin : getPins() ){
             QString id = pin->pinId().split("-").last();
-            pin->setInverted( pinList.contains( id ) );  //userInvertPin();
+            if( oldFormat ){ if( pinList.contains( id ) ) pin->setInverted( !pin->inverted() ); }
+            else             pin->setInverted( pinList.contains( id ) );  //userInvertPin();
         }
         m_invertedPins.clear();
     }
@@ -163,8 +171,18 @@ void Component::setup()
     if( !showP.isEmpty() ) setValLabelText( getPropStr( showP ) );
 }
 
+void Component::setLocked( bool l )
+{
+    m_locked = l;
+    if( m_locked ) unsetCursor();
+    else           setCursor( Qt::OpenHandCursor );
+}
+
 QVariant Component::itemChange( GraphicsItemChange change, const QVariant &value )
 {
+    if( m_locked && change == QGraphicsItem::ItemSelectedChange && value.toBool()
+     && !CircuitView::self()->rubberBandRect().isNull() ) return false; // Not selected by selection rectangle
+
     if( m_isLinker && change == QGraphicsItem::ItemSelectedChange && value == false ) // Hide linked Components
     {
         Linker* linker = dynamic_cast<Linker*>(this);
@@ -188,6 +206,11 @@ void Component::mousePressEvent( QGraphicsSceneMouseEvent* event )
     }
     if( event->button() == Qt::LeftButton )
     {
+        if( m_locked && !Linker::m_selecComp && !(event->modifiers() & Qt::ControlModifier) )
+        {
+            event->ignore();    // Click-through: event goes to items below or starts selection rectangle
+            return;
+        }
         event->accept();
         if( Linker::m_selecComp ){
             Linker::m_selecComp->compSelected( this );
@@ -260,6 +283,7 @@ void Component::mouseMoveEvent( QGraphicsSceneMouseEvent* event )
             else if( item->type() == UserType+1 )     // Component selected
             {
                 Component* comp =  qgraphicsitem_cast<Component*>( item );
+                if( comp->locked() ) continue;
                 if( !comp->freeMove( ctrlMod ) ) m_moveFree = false;
 
                 m_compMoveList.append( comp );
@@ -271,6 +295,7 @@ void Component::mouseMoveEvent( QGraphicsSceneMouseEvent* event )
                     Connector* con = pin->connector();
                     if( con && !m_conMoveList.contains( con ) ) m_conMoveList.append( con );
                 }   }   }
+        if( m_compMoveList.isEmpty() && m_lineMoveList.isEmpty() ) return; // Nothing to move (all locked)
         if( !m_moveFree && delta == QPointF(0, 0) ) return;
 
         Circuit::self()->beginCircuitBatch();
@@ -303,7 +328,7 @@ void Component::mouseReleaseEvent( QGraphicsSceneMouseEvent* event )
         return;
     }
     event->accept();
-    setCursor( Qt::OpenHandCursor );
+    if( !m_locked ) setCursor( Qt::OpenHandCursor );
 
     if( m_moving ) m_moving = false;
 
@@ -365,18 +390,23 @@ void Component::contextMenu( QGraphicsSceneContextMenuEvent* event, QMenu* menu 
 
     QAction* rotateCWAction = menu->addAction( m_theme->icon(":/rotatecw.svg"),tr("Rotate CW")+"\tCtrl+R" );
     QObject::connect( rotateCWAction, &QAction::triggered, [=](){ rotateCW(); } );
+    rotateCWAction->setEnabled( !m_locked );
 
     QAction* rotateCCWAction = menu->addAction( m_theme->icon(":/rotateccw.svg"),tr("Rotate CCW")+"\tCtrl+Shift+R" );
     QObject::connect( rotateCCWAction, &QAction::triggered, [=](){ rotateCCW(); } );
+    rotateCCWAction->setEnabled( !m_locked );
 
     QAction* rotateHalfAction = menu->addAction( m_theme->icon(":/rotate180.svg"),tr("Rotate 180") );
     QObject::connect( rotateHalfAction, &QAction::triggered, [=](){ rotateHalf(); } );
+    rotateHalfAction->setEnabled( !m_locked );
     
     QAction* H_flipAction = menu->addAction( m_theme->icon(":/hflip.svg"),tr("Horizontal Flip")+"\tCtrl+L" );
     QObject::connect( H_flipAction, &QAction::triggered, [=](){ slotH_flip(); } );
+    H_flipAction->setEnabled( !m_locked );
     
     QAction* V_flipAction = menu->addAction( m_theme->icon(":/vflip.svg"),tr("Vertical Flip")+"\tCtrl+Shift+L" );
     QObject::connect( V_flipAction, &QAction::triggered, [=](){ slotV_flip(); } );
+    V_flipAction->setEnabled( !m_locked );
 
     menu->exec(event->screenPos());
 }
@@ -475,6 +505,7 @@ void Component::setInvertPins( QString pins )
 
 void Component::slotH_flip()
 {
+    if( m_locked ) return;
     if( !m_hidden ) Circuit::self()->saveCompChange( m_id, "hflip", getPropStr("hflip") );
     m_Hflip = -m_Hflip;
     setflip();
@@ -482,6 +513,7 @@ void Component::slotH_flip()
 
 void Component::slotV_flip()
 {
+    if( m_locked ) return;
     if( !m_hidden ) Circuit::self()->saveCompChange( m_id, "vflip", getPropStr("vflip") );
     m_Vflip = -m_Vflip;
     setflip();
@@ -519,6 +551,7 @@ void Component::rotateHalf() { rotateAngle(-180); }
 
 void Component::rotateAngle( double a )
 {
+    if( m_locked ) return;
     if( !m_hidden ) Circuit::self()->saveCompChange( m_id, "rotation", getPropStr("rotation") );
     Component::setRotation( rotation() + a*m_Hflip*m_Vflip );
     if( !m_hidden ) moveSignal();

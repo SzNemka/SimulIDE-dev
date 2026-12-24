@@ -9,6 +9,7 @@
 #include "circuit.h"
 #include "propdialog.h"
 #include "comproperty.h"
+#include "simulator.h"
 
 CompBase::CompBase( QString type, QString id )
 {
@@ -108,6 +109,7 @@ bool CompBase::setPropStr( QString prop, QString val )
     ComProperty* p = m_propMap.value( prop );
     if( !p ) return propNotFound( prop, val );
 
+    if( Simulator::self() ) Simulator::self()->waitThread(); // Setters can change the circuit
     p->setValStr( val );
     if( m_propDialog ) m_propDialog->updtValues();
 
@@ -132,6 +134,8 @@ QString CompBase::toString() // Used to save circuit
 
         for( ComProperty* prop : pg.propList )
         {
+            if( prop->flags() & propNoSave ) continue; // Not a setting: value only useful at runtime
+
             QString val = prop->toString();
             if( val.isEmpty() ) continue;
             item += prop->name() + "=\""+val+"\" ";

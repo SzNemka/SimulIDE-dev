@@ -33,6 +33,7 @@
 #include "tunnel.h"
 #include "currentwidget.h"
 #include "thememanager.h"
+#include "simuconverter.h"
 
 Circuit* Circuit::m_pSelf = nullptr;
 
@@ -61,6 +62,7 @@ Circuit::Circuit( int width, int height, CircuitView* parent )
     m_animateLogic = false;
     m_animateCurr = false;
     m_ansiSymbols = false;
+    m_showLinks   = true;
     m_pasting    = false;
     m_deleting   = false;
     m_loading    = false;
@@ -93,12 +95,16 @@ Circuit::Circuit( int width, int height, CircuitView* parent )
     connect( &m_bckpTimer, &QTimer::timeout,
                      this, &Circuit::saveBackup );
 
+    connect( this, &QGraphicsScene::selectionChanged, // Lines of selected Linkers are highlighted
+             this, [this](){ if( !m_linkers.isEmpty() ) update(); } );
+
     qDebug() << Qt::endl << "-------------------------------------------------";
     qDebug() << "                   NEW CIRCUIT                   "<<Qt::endl;
 }
 
 Circuit::~Circuit()
 {
+    disconnect( this, &QGraphicsScene::selectionChanged, this, nullptr );
     delete m_simulator;
 
     m_bckpTimer.stop();
@@ -192,8 +198,12 @@ void Circuit::loadCircuit( QString filePath )
 
     m_linkers.clear();
 
+    m_notLoaded.clear();
+
     QString doc = fileToString( filePath, "Circuit::loadCircuit" );
-    loadStrDoc( doc );
+    bool isSimu = filePath.endsWith(".simu");
+    if( isSimu && !convertSimu( doc ) ) m_error = 1;
+    else                              loadStrDoc( doc );
 
     m_busy = false;
     m_loading = false;
@@ -203,7 +213,39 @@ void Circuit::loadCircuit( QString filePath )
         m_graphicView->zoomToFit();
         qDebug() << "Circuit Loaded: ";
         qDebug() << filePath;
-}   }
+    }
+    if( isSimu ) showNotLoaded();
+}
+
+bool Circuit::convertSimu( QString &doc ) // Convert old .simu file to current format
+{
+    SimuConverter converter;
+    doc = converter.convert( doc );
+    m_notLoaded += converter.dropped();
+
+    if( converter.error().isEmpty() ) return true;
+
+    qDebug() << "Circuit::convertSimu ERROR:" << converter.error();
+    if( !CircuitWidget::self()->isHiddenGui() )
+        QMessageBox::warning( MainWindow::self(), tr("Load Circuit")
+                            , tr("Cannot read old .simu file:")+"\n"+converter.error() );
+    return false;
+}
+
+void Circuit::showNotLoaded() // Inform about Components in .simu file not available in this version
+{
+    if( m_notLoaded.isEmpty() ) return;
+
+    qDebug() << "Components not loaded:" << m_notLoaded;
+    if( !CircuitWidget::self()->isHiddenGui() )
+    {
+        QStringList list = m_notLoaded.mid( 0, 20 );
+        if( m_notLoaded.size() > 20 ) list.append("...");
+        QMessageBox::information( MainWindow::self(), tr("Load Circuit")
+                                , tr("Some Components are not available and were not loaded:")+"\n\n"+list.join("\n") );
+    }
+    m_notLoaded.clear();
+}
 
 void Circuit::loadStrDoc( QString &doc )
 {
@@ -217,6 +259,8 @@ void Circuit::loadStrDoc( QString &doc )
     QList<ShieldSubc*> shieldList;
 
     m_circRev = 0;
+    int prevFileRev = Component::s_fileRev;
+    Component::s_fileRev = 0; // No header (paste, undo): current format
     m_busy  = true;
     if( !m_undo && !m_redo ) m_LdPinMap.clear();
 
@@ -236,6 +280,8 @@ void Circuit::loadStrDoc( QString &doc )
             {
                 Pin* startpin = nullptr;
                 Pin* endpin   = nullptr;
+                bool startMissing = false;
+                bool endMissing   = false;
                 QString startpinid, endpinid;
                 QStringList pointList;
                 QString colorStr;
@@ -248,6 +294,11 @@ void Circuit::loadStrDoc( QString &doc )
                     else if( prop.name == "pointList" ) pointList  = prop.value.split(",");
                     else if( prop.name == "uid"       ) uid        = prop.value;
                     else if( prop.name == "color"     ) colorStr   = prop.value;
+                }
+                for( QString id : m_notLoaded ) // Component not available: don't connect to other Pin at the same place
+                {
+                    if( startpinid.startsWith( id+"-" ) ) startMissing = true;
+                    if( endpinid.startsWith( id+"-" )   ) endMissing   = true;
                 }
                 if( m_pasting )
                 {
@@ -264,13 +315,13 @@ void Circuit::loadStrDoc( QString &doc )
                     endpin   = m_LdPinMap.value( endpinid );
                 }
 
-                if( !startpin ) // Pin not found by name... find it by pos
+                if( !startpin && !startMissing ) // Pin not found by name... find it by pos
                 {
                     int itemX = pointList.first().toInt();
                     int itemY = pointList.at(1).toInt();
                     startpin = findPin( itemX, itemY, startpinid );
                 }
-                if( !endpin ) // Pin not found by name... find it by pos
+                if( !endpin && !endMissing ) // Pin not found by name... find it by pos
                 {
                     int itemX = pointList.at( pointList.size()-2 ).toInt();
                     int itemY = pointList.last().toInt();
@@ -305,6 +356,12 @@ void Circuit::loadStrDoc( QString &doc )
                 QString uid = circId.value;
                 QString newUid;
 
+                if( type == "AVR" || type == "PIC" ) // Old sim1 files
+                {
+                    uid  = SimuConverter::newId( type, uid );
+                    type = SimuConverter::newType( type );
+                }
+
                 if( m_pasting ) // Create new id
                 {
                     QString newNum = newSceneId();
@@ -335,6 +392,7 @@ void Circuit::loadStrDoc( QString &doc )
                     Component* comp = createItem( type, newUid );
 
                     if( !comp ){ qDebug() << " ERROR Creating Component: "<< type << uid;
+                        m_notLoaded.append( uid );
                         continue; }
 
                     if( type == "Subcircuit")
@@ -402,11 +460,13 @@ void Circuit::loadStrDoc( QString &doc )
                 else if( prop.name == "animate" ) m_animateLogic = prop.value.toInt();
                 else if( prop.name == "anicurr" ) m_animateCurr = prop.value.toInt();
                 else if( prop.name == "ansi"    ) m_ansiSymbols = prop.value.toInt();
+                else if( prop.name == "links"   ) m_showLinks = prop.value.toInt();
                 else if( prop.name == "width"   ) m_sceneWidth  = prop.value.toInt();
                 else if( prop.name == "height"  ) m_sceneHeight = prop.value.toInt();
                 else if( prop.name == "rev"     )
                 {
                     m_circRev  = prop.value.toInt();
+                    Component::s_fileRev = m_circRev;
                     //if( m_circRev < 240000 )
                     //{
                     //    qDebug() << "Warning: this file was created with an older version";
@@ -424,6 +484,7 @@ void Circuit::loadStrDoc( QString &doc )
         m_idMap.clear();
 
         for( Component* comp : compList ){
+            comp->setLocked( false );   // Copies can be placed
             comp->setSelected( true );
             comp->move( m_deltaMove );
             addComponent( comp );
@@ -448,11 +509,14 @@ void Circuit::loadStrDoc( QString &doc )
         for( Node* joint : nodeList ) joint->checkRemove(); // Only removed if some missing connector
 
     for( ShieldSubc* shield : shieldList ) shield->connectBoard();
-    for( Linker*     linker : linkList   )linker->createLinks( &compList );
+    if( m_undo || m_redo ) // Linked Components could be not created yet: link at the end of restoreState()
+         for( Linker* linker : linkList ) m_restoreLinks.append( dynamic_cast<Component*>(linker)->getUid() );
+    else for( Linker* linker : linkList ) linker->createLinks( &compList );
 
     setAnimateLogic( m_animateLogic ); // Force Pin update
 
     m_subCircuit = nullptr;
+    Component::s_fileRev = prevFileRev;
     m_busy = false;
     QApplication::restoreOverrideCursor();
     setAnimateCurr( m_animateCurr );
@@ -470,6 +534,7 @@ QString Circuit::circuitHeader()
     header += "animate=\"" + QString::number( m_animateLogic ? 1 : 0 )+"\" ";
     header += "anicurr=\"" + QString::number( m_animateCurr ? 1 : 0 )+"\" ";
     header += "ansi=\""    + QString::number( m_ansiSymbols ? 1 : 0 )+"\" ";
+    header += "links=\""   + QString::number( m_showLinks ? 1 : 0 )+"\" ";
     header += "width=\""   + QString::number( m_sceneWidth )+"\" ";
     header += "height=\""  + QString::number( m_sceneHeight )+"\" ";
     header += ">\n";
@@ -538,13 +603,18 @@ void Circuit::importCircuit()
     QString filePath = QFileDialog::getOpenFileName( 0l, tr("Import Circuit"), m_filePath,
                                           tr("Circuits (*.sim*);;All files (*.*)"));
 
-    if( !filePath.endsWith(".sim2") && !filePath.endsWith(".sim1")) return;
+    bool isSimu = filePath.endsWith(".simu");
+    if( !filePath.endsWith(".sim2") && !filePath.endsWith(".sim1") && !isSimu ) return;
+
+    m_notLoaded.clear();
 
     QString doc = fileToString( filePath, "Circuit::importCirc" );
+    if( isSimu && !convertSimu( doc ) ) return;
     QApplication::clipboard()->setText( doc );
 
     m_eventpoint = QPointF(0,0);
     paste( QPointF(0,0) );
+    if( isSimu ) showNotLoaded();
 }
 
 void Circuit::addNode( Node* node )
@@ -624,6 +694,7 @@ void Circuit::removeComp( Component* comp )
     if( !m_compRemoved ) return;
 
     if( m_compList.contains( comp ) ) m_compList.removeOne( comp );
+    m_linkers.removeOne( comp );
     removeItem( comp );
     m_compMap.remove( comp->getUid() );
     if( !m_removedComps.contains( comp ) ) m_removedComps.append( comp );
@@ -656,6 +727,8 @@ void Circuit::clearCircuit() // Remove everything ( Clear Circuit )
     m_bckpTimer.stop();
     m_changed = false;
     if( m_simulator->isRunning() ) CircuitWidget::self()->powerCircOff();
+
+    m_linkers.clear(); // Circuit can be painted while deleting Components (AudioOut runs an event loop)
 
     for( Component* comp : m_compList )
     {
@@ -770,6 +843,9 @@ void Circuit::beginUndoStep() // Save current state
     for( Connector* conn : m_oldConns ) m_compStrMap.insert( conn, conn->toString() );
     for( Node*      node : m_oldNodes ) m_compStrMap.insert( node, node->toString() );
     for( Component* comp : m_oldComps ) m_compStrMap.insert( comp, comp->toString() );
+
+    m_oldLinks.clear();
+    for( Component* comp : m_linkers ) m_oldLinks.insert( comp, dynamic_cast<Linker*>(comp)->getLinks() );
 }
 
 void Circuit::endUndoStep()   //
@@ -788,6 +864,14 @@ void Circuit::calcCircuitChanges()   // Calculates created/removed
     for( Connector* conn : removedConns ) addCompChange( conn->getUid(), COMP_STATE_NEW, m_compStrMap.value(conn) );
     for( Node*      node : removedNodes ) addCompChange( node->getUid(), COMP_STATE_NEW, m_compStrMap.value(node) );
     for( Component* comp : removedComps ) addCompChange( comp->getUid(), COMP_STATE_NEW, m_compStrMap.value(comp) );
+
+    // Links lost because linked Components were removed
+    for( Component* comp : m_oldLinks.keys() )
+    {
+        if( !m_compList.contains( comp ) ) continue; // Linker also removed
+        QString oldLinks = m_oldLinks.value( comp );
+        if( dynamic_cast<Linker*>(comp)->getLinks() != oldLinks ) addCompChange( comp->getUid(), "Links", oldLinks );
+    }
 
     // Items Created /// qDebug() << "Circuit::calcCicuitChanges Created:";
     QList<Connector*> createdConns = substract( m_connList, m_oldConns );
@@ -819,6 +903,7 @@ void Circuit::restoreState()
     m_busy = true;
 
     circChange& step = m_undoStack[ m_undoIndex ];
+    m_restoreLinks.clear();
 
     int iStep, i;
     if( m_undo ) { iStep = -1; i = step.compChanges.size()-1; }
@@ -849,10 +934,20 @@ void Circuit::restoreState()
         {
             if( m_undo && cChange->redoValue.isEmpty() ) cChange->redoValue = comp->getPropStr( propName );
             comp->setPropStr( propName, propVal );
+            if( propName == "Links" ) m_restoreLinks.append( cChange->component );
         }
     }
     m_busy = false;
     deleteRemoved();                      // Delete Removed Components;
+
+    for( QString uid : m_restoreLinks )   // All Components exist now: create links
+    {
+        Component* comp = getCompById( uid );
+        Linker*  linker = dynamic_cast<Linker*>( comp );
+        if( !linker ) continue;
+        linker->restoreLinks( &m_compList );
+        addLinkerComp( comp );
+    }
     for( Connector* con : m_connList ) {
         if( m_board && m_board->m_boardMode ) con->setVisib( false );
         else{
@@ -1114,7 +1209,7 @@ void Circuit::keyPressEvent( QKeyEvent* event )
         else if( key == Qt::Key_O ) CircuitWidget::self()->openCirc();
         else if( key == Qt::Key_A )
         {
-            for( Component* com : m_compList ) com->setSelected( true );
+            for( Component* com : m_compList ) if( !com->locked() ) com->setSelected( true );
             for( Node*      nod : m_nodeList ) nod->setSelected( true );
             for( Connector* con : m_connList ) con->setSelected( true );
         }
@@ -1188,7 +1283,7 @@ void Circuit::dropEvent( QGraphicsSceneDragDropEvent* event )
         Component* image = createComponent("Image", "", cPos );
         if( image ) image->setBackground( file );
     }
-    else if( file.endsWith(".sim2") || file.endsWith(".sim1") )
+    else if( file.endsWith(".sim2") || file.endsWith(".sim1") || file.endsWith(".simu") )
     {
         CircuitWidget::self()->loadCirc( file );
     }
@@ -1210,23 +1305,30 @@ void Circuit::drawBackground( QPainter* painter, const QRectF &rect )
     //painter->fillRect( m_scenerect, QColor( 240, 240, 210 ) );
     //painter->setPen( QColor( 210, 210, 210 ) );
 
-    if( m_gridType == gridNone ) return; // Keep old behavior: no border/linkers without grid
-    drawGrid( painter, rect );
+    if( m_gridType != gridNone ) // No border without grid
+    {
+        drawGrid( painter, rect );
 
-    QPen pen( QColor( 60, 60, 70 ), 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin );
-    painter->setPen( pen );
-    painter->setBrush( Qt::transparent );
-    painter->drawRect( m_scenerect );
-
+        QPen pen( QColor( 60, 60, 70 ), 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin );
+        painter->setPen( pen );
+        painter->setBrush( Qt::transparent );
+        painter->drawRect( m_scenerect );
+    }
     if( m_linkers.isEmpty() ) return;
-    painter->setOpacity( 0.3 );
     QPen pen2( QColor( 80, 80, 200 ), 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin );
     painter->setPen( pen2 );
     for( Component* linker : m_linkers )
     {
         Linker* l = dynamic_cast<Linker*>(linker);
+        bool selected = linker->isSelected() || l == Linker::m_selecComp;
         for( Component* comp : l->m_linkedComp )
+        {
+            bool highlight = selected || comp->isSelected(); // Selected Components always show their links
+            if( !m_showLinks && !highlight ) continue;
+
+            painter->setOpacity( highlight ? 0.8 : 0.15 );
             painter->drawLine( linker->pos(), comp->pos() );
+        }
     }
 }
 
@@ -1373,6 +1475,13 @@ void Circuit::setAnsiSymbols( bool an )
     for( Component* comp : m_compList ) comp->setAnsiSymbol( an );
     update();
 }
+
+void Circuit::setShowLinks( bool show )
+{
+    m_showLinks = show;
+    update();
+}
+
 int Circuit::autoBck() { return MainWindow::self()->autoBck(); }
 void Circuit::setAutoBck( int secs )
 {

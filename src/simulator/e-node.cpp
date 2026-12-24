@@ -10,6 +10,7 @@
 #include "e-node.h"
 #include "node.h"
 #include "pin.h"
+#include "component.h"
 #include "e-pin.h"
 #include "connector.h"
 #include "e-element.h"
@@ -365,27 +366,36 @@ void eNode::updateConnectors()
     }
 }
 
-void eNode::updateCurrents()
+void eNode::updateCurrents() // Current from each Component into this node
 {
-    //for( ePin* epin : m_ePinList )
-    //{
-    //    epin->m_hasCurrent = false;
-    //    epin->m_current = 0;
-    //}
+    for( ePin* epin : m_ePinList ) // Pins with nothing stamped have no current (Meters, Probes...)
+    {
+        Pin* pin = epin->getPin(); // Joints (Node, Tunnel...) are solved later in Simulator::updateCurrents()
+        if( pin && pin->component() && pin->component()->jointPins( pin ).isEmpty() ) pin->m_hasCurrent = true;
+    }
     Connection* conn = m_firstAdmit;
     while( conn )
     {
-
-        //if( fabs(current) < 1e-7 ) current = 0;
         ePin* circuitPin = conn->epin->m_circuitPin;
         if( circuitPin ){
-            double admit = conn->value;
-            double volt1 = conn->node->getVolt();
-            double current = (volt1-m_volt)*admit;
-            circuitPin->m_current += current + conn->epin->m_sourceCurrent;
-            circuitPin->m_hasCurrent = true;
+            double volt = (conn->nodeNum < 0) ? 0 : conn->node->getVolt(); // Not in Matrix: 0V, voltage is in current source
+            circuitPin->m_current += (volt-m_volt)*conn->value;
+            if( conn->value > 1e6 ) circuitPin->m_hasCurrent = false; // Voltage source: not accurate, get it from other Pins
         }
-        //else qDebug() << "eNode::updateCurrents Error: missing circuitPin" << conn->epin->getId();
+        conn = conn->next;
+    }
+    conn = m_firstSingAdm;
+    while( conn )
+    {
+        ePin* circuitPin = conn->epin->m_circuitPin;
+        if( circuitPin ) circuitPin->m_current += conn->node->getVolt()*conn->value;
+        conn = conn->next;
+    }
+    conn = m_firstCurrent;
+    while( conn )
+    {
+        ePin* circuitPin = conn->epin->m_circuitPin;
+        if( circuitPin ) circuitPin->m_current += conn->value;
         conn = conn->next;
     }
 }

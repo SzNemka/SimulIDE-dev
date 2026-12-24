@@ -7,6 +7,7 @@
 
 #include <qtconcurrentrun.h>
 #include <QHash>
+#include <QThread>
 #include <math.h>
 
 #include "simulator.h"
@@ -123,14 +124,7 @@ void Simulator::timerEvent( QTimerEvent* e )  //update at m_timerTick_ms rate (5
     else if( m_warning < 0 )
     { if( ++m_warning == 0 ) CircuitWidget::self()->setMsg( " "+tr("Running")+" ", 0 ); }
 
-    if( !m_CircuitFuture.isFinished() ) // Stop remaining parallel thread
-    {
-        simState_t state = m_state;
-        m_state = SIM_WAITING;
-        m_CircuitFuture.waitForFinished();
-        //while( m_state == SIM_WAITING ){;}
-        m_state = state;
-    }
+    waitThread(); // Stop remaining parallel thread
     if( m_debug && m_state == SIM_PAUSED ) CircuitWidget::self()->debugPaused();
 
     // Animation reads node voltages/currents, so it must run before the solver thread is started
@@ -142,46 +136,9 @@ void Simulator::timerEvent( QTimerEvent* e )  //update at m_timerTick_ms rate (5
             m_updtTime = m_timerTime;
         }
     }
-    if( Circuit::self()->animateCurr() )  // TODO:  optimize
+    if( Circuit::self()->animateCurr() )
     {
-        QStringList pinNames = Circuit::self()->m_pinMap.keys();
-        //pinNames.sort();
-        for( QString pinName : pinNames )
-        {
-            Pin* pin = Circuit::self()->m_pinMap.value( pinName );
-            if( !pin ) continue;
-            pin->resetCurrent();
-        }
-        for( eNode* node : m_eNodeList) node->updateCurrents();
-
-        QList<Node*> nodeCompList = Circuit::self()->m_nodeList;
-        bool progress = true;
-        int passes = 0;
-        while( !nodeCompList.isEmpty() && progress && passes < 100 )
-        {
-            progress = false;
-            passes++;
-            for( int i=nodeCompList.size()-1; i>=0; --i ) // Reverse: removeAt keeps remaining indexes valid
-            {
-                if( nodeCompList[i]->hasCurrents() )
-                {
-                    nodeCompList.removeAt( i );
-                    progress = true;
-                }
-            }
-        }
-        // Warn once per incomplete episode instead of on every timer tick
-        static bool currWarned = false;
-        if( !nodeCompList.isEmpty() )
-        {
-            if( !currWarned )
-            {
-                qWarning() << "Node current propagation incomplete:" << nodeCompList.size() << "nodes unresolved after" << passes << "passes";
-                currWarned = true;
-            }
-        }
-        else currWarned = false;
-
+        updateCurrents();
         Circuit::self()->update();                       // Diagonal wires don't update
     }
 
@@ -306,6 +263,82 @@ void Simulator::runCircuit()
     //qDebug() << "\n---------------------------------------------\n";
 }
 
+void Simulator::updateCurrents() // Calculate current at all Pins (current animation)
+{
+    const QMap<QString, Pin*>& pinMap = Circuit::self()->m_pinMap;
+
+    for( Pin* pin : pinMap ) if( pin ) pin->resetCurrent();
+    for( eNode* node : m_eNodeList ) node->updateCurrents(); // Pins of Components
+
+    QList<QVector<Pin*>> joints; // Groups of Pins joined together: Nodes, Tunnels...
+    QSet<Pin*> added;
+    for( Pin* pin : pinMap )
+    {
+        if( !pin || !pin->component() || added.contains( pin ) ) continue;
+        QVector<Pin*> joint = pin->component()->jointPins( pin );
+        if( joint.isEmpty() ) continue;
+        for( Pin* jPin : joint ) added.insert( jPin );
+        joints.append( joint );
+    }
+    while( !joints.isEmpty() )
+    {
+        bool progress = false;
+        for( int i=joints.size()-1; i>=0; --i ) // Reverse: removeAt keeps remaining indexes valid
+        {
+            if( !solveJoint( joints.at( i ) ) ) continue;
+            joints.removeAt( i );
+            progress = true;
+        }
+        if( !progress ) forceCurrent( joints );
+    }
+}
+
+bool Simulator::solveJoint( const QVector<Pin*>& joint ) // Total current is 0: all but 1 must be known
+{
+    Pin*   unknown = nullptr;
+    double current = 0;
+    for( Pin* pin : joint )
+    {
+        Pin* conPin = pin->conPin();
+        if( !conPin ) continue;
+        if( conPin->hasCurrent() ) current += conPin->getCurrent();
+        else if( unknown ) return false;
+        else               unknown = pin;
+    }
+    for( Pin* pin : joint )
+    {
+        Pin* conPin = pin->conPin();
+        if( !conPin ) continue;
+        pin->setCurrent( pin == unknown ? current : -conPin->getCurrent() );
+        pin->setHasCurrent( true );
+    }
+    return true;
+}
+
+void Simulator::forceCurrent( const QList<QVector<Pin*>>& joints ) // There are several solutions: choose one
+{
+    for( const QVector<Pin*>& joint : joints ) // Several voltage sources: use calculated current in one of them
+        for( Pin* pin : joint )
+        {
+            Pin* conPin = pin->conPin();
+            if( !conPin || conPin->hasCurrent() ) continue;
+            if( conPin->component() && !conPin->component()->jointPins( conPin ).isEmpty() ) continue;
+            conPin->setHasCurrent( true );
+            return;
+        }
+    for( const QVector<Pin*>& joint : joints ) // Wires in a closed loop: no current in one of them
+        for( Pin* pin : joint )
+        {
+            Pin* conPin = pin->conPin();
+            if( !conPin || conPin->hasCurrent() ) continue;
+            pin->setCurrent( 0 );
+            pin->setHasCurrent( true );
+            conPin->setCurrent( 0 );
+            conPin->setHasCurrent( true );
+            return;
+        }
+}
+
 void Simulator::solveCircuit()
 {
     while( m_changedNode || m_nonLinear || !m_converged ) // Also Proccess changes gererated in voltChanged()
@@ -321,7 +354,13 @@ void Simulator::solveCircuit()
                 m_nonLinear->voltChanged();
                 m_nonLinear = m_nonLinear->nextChanged;
             }
-            if( m_maxNlstp && (m_NLstep++ >= m_maxNlstp) ) { m_warning = 1; return; } // Max iterations reached
+            if( m_converged && !m_changedNode ) break;                    // Converged
+            if( m_maxNlstp && (m_NLstep++ >= m_maxNlstp) )                // Max iterations reached
+            {
+                m_warning = 1;
+                m_NLstep  = m_maxNlstp - m_maxNlstp/1000; // Keep trying in next events with less iterations until converged
+                return;
+            }
             if( m_state < SIM_RUNNING ){ m_converged = false; break; }    // Loop broken without converging
             if( m_changedNode ) solveMatrix();
         }
@@ -492,9 +531,21 @@ void Simulator::stopSim()
     m_changedNode = nullptr;
 }
 
+void Simulator::waitThread() // Stop parallel thread: next timerEvent() will run it again.
+{                            // Call this from UI before changing anything used by the simulation
+    if( m_CircuitFuture.isFinished() ) return;
+    if( QThread::currentThread() != this->thread() ) return; // Called from the simulation itself
+
+    simState_t state = m_state;
+    m_state = SIM_WAITING;
+    m_CircuitFuture.waitForFinished();
+    m_state = state;
+}
+
 void Simulator::pauseSim() // Only pause simulation, don't update UI
 {
     if( m_state <= SIM_PAUSED ) return;
+    waitThread();
     m_oldState = m_state;
     m_state = SIM_PAUSED;
 }
@@ -503,6 +554,10 @@ void Simulator::resumeSim()
 {
     if( m_state != SIM_PAUSED ) return;
     m_state = m_oldState;
+
+    m_realSpeed = 0;            // Restart speed measurement: don't count time in pause
+    m_lastStep  = m_tStep;
+    m_lastRefT  = m_RefTimer.nsecsElapsed();
 }
 
 void Simulator::setFps( uint64_t fps )
