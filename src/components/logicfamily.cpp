@@ -109,11 +109,11 @@ void LogicFamily::setFamilyData( logicFamily_t lf )
 
     m_inpHighVp = lf.inpLHp;
     m_inpLowVp  = lf.inpHLp;
-    m_inpImp    = lf.inpImp;
+    setInputImp( lf.inpImp ); // Pins must be updated
 
     m_outHighVp = lf.outHip;
     m_outLowVp  = lf.outLop;
-    m_outImp    = lf.outImp;
+    setOutImp( lf.outImp );
 
     updateData();
 }
@@ -147,10 +147,10 @@ void LogicFamily::getFamilies() // Static
     QStringList docLines = doc.split(QChar('\n'));
     for( QString line : docLines )
     {
-        QVector<propStr_t> properties = parseProps( line );
-        if( properties.isEmpty() ) break;
+        QVector<propStr_t> properties = parseProps( line.trimmed() );
+        if( properties.isEmpty() ) continue; // Empty line
         QString familyName = properties.takeFirst().name;
-        logicFamily_t family;
+        logicFamily_t family = m_families.value("Default"); // Values missing in this line
 
         for (const propStr_t& property : properties)
         {

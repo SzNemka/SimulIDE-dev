@@ -80,6 +80,7 @@ void McuOcUnit::sheduleEvents( uint32_t ovf, uint32_t countVal, int rot )
         countVal <<= rot;
     }
     uint64_t match;
+    uint64_t last = ovf;
 
     if( m_timer->reverse() )
     {
@@ -94,17 +95,23 @@ void McuOcUnit::sheduleEvents( uint32_t ovf, uint32_t countVal, int rot )
     if( m_timer->extClocked() ) // Using external clock
     {
         m_extMatch = match;
+        return;
     }
-    else if( match <= ovf && match >= countVal ) // be sure next comp match is still ahead
+    if( countVal > ovf ) // Counter above ovf: it will count to maxCount and restart (events sheduled again)
+        last = ((uint64_t)(m_timer->maxCount()+1)<<rot)-1;
+
+    if( match <= last && match >= countVal ) // be sure next comp match is still ahead
     {
         uint64_t psPerTick  = m_timer->psPerTick();
         uint64_t timeOffset = m_timer->timeOffset();
 
-        uint64_t time2ovf = (match-countVal)*psPerTick+0.5; // Time in ps
-        if( timeOffset ) time2ovf -= psPerTick-timeOffset;
-
-        uint64_t nextTime = time2ovf;
-        if( rot ) nextTime >>= rot;
+        uint64_t nextTime = ((match-countVal)*psPerTick)>>rot; // Time in ps from the beginning of current tick
+        if( timeOffset )
+        {
+            uint64_t elapsed = psPerTick-timeOffset;
+            if( nextTime >= elapsed ) nextTime -= elapsed;
+            else                      nextTime  = timeOffset; // Match is in current tick: trigger at the end
+        }
         Simulator::self()->addEvent( nextTime, this );
     }
 }

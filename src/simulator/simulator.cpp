@@ -61,6 +61,7 @@ Simulator::~Simulator()
 {
     m_CircuitFuture.waitForFinished();
     delete m_matrix;
+    if( m_pSelf == this ) m_pSelf = nullptr; // Closing: objects deleted later must not use it
 }
 
 inline void Simulator::solveMatrix()
@@ -268,6 +269,8 @@ void Simulator::updateCurrents() // Calculate current at all Pins (current anima
     const QMap<QString, Pin*>& pinMap = Circuit::self()->m_pinMap;
 
     for( Pin* pin : pinMap ) if( pin ) pin->resetCurrent();
+    if( m_circTime <= 1 ) return; // Circuit not solved yet: Voltages are 0, currents would be wrong
+
     for( eNode* node : m_eNodeList ) node->updateCurrents(); // Pins of Components
 
     QList<QVector<Pin*>> joints; // Groups of Pins joined together: Nodes, Tunnels...

@@ -13,6 +13,7 @@
 #include "iopin.h"
 #include "utils.h"
 
+#include "boolprop.h"
 #include "doubleprop.h"
 #include "intprop.h"
 
@@ -36,6 +37,10 @@ Aip31068_i2c::Aip31068_i2c( QString type, QString id )
             , TwiModule( id )
 {
     m_address = m_cCode = 0x3E;
+
+    m_clearTime   = 1530000000; // 1.53 ms
+    m_commandTime =   39000000; // 39 us
+    m_dataTime    =   43000000; // 43 us
 
     m_pin.resize( 2 );
 
@@ -65,6 +70,9 @@ Aip31068_i2c::Aip31068_i2c( QString type, QString id )
 
         new DoubProp<Aip31068_i2c>("Frequency",tr("I2C Frequency"), "_kHz"
                                   , this, &Aip31068_i2c::freqKHz, &Aip31068_i2c::setFreqKHz ),
+
+        new BoolProp<Aip31068_i2c>("StrictBusy", tr("Ignore commands while busy"), ""
+                                  , this, &Aip31068_i2c::strictBusy, &Aip31068_i2c::setStrictBusy ),
     }, groupNoCopy} );
 }
 Aip31068_i2c::~Aip31068_i2c(){}
@@ -96,19 +104,23 @@ void Aip31068_i2c::startWrite() { m_phase = 0; }
 
 void Aip31068_i2c::readByte()
 {
-    if( m_phase == 0 )
+    if( m_phase == 0 )           // Control byte: Co, RS
     {
         m_phase++;
         m_controlByte = m_rxReg;
     }
-    else if( m_phase == 1 )
+    else if( m_phase == 1 )      // Data byte
     {
-        m_phase++;
+        if( m_controlByte & 0x80 ) m_phase = 0; // Co = 1: another control byte follows, Co = 0: only data bytes until Stop
+
         int data = m_rxReg;
         int rs = m_controlByte & 0x40;
 
-        if( rs ) writeData( data );
-        else     proccessCommand( data );
+        if( checkBusy() )        // Busy flag can't be read by I2C
+        {
+            if( rs ) writeData( data );
+            else     proccessCommand( data );
+        }
     }
     TwiModule::readByte();
 }

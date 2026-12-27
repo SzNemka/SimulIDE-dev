@@ -12,6 +12,8 @@
 #include "hd44780_base.h"
 #include "utils.h"
 
+#define POWER_ON_TIME 10000000000ULL // 10 ms in ps
+
 Hd44780_Base::Hd44780_Base( QString type, QString id )
             : Component( type, id )
             , m_fontImg( ":font2.png" )
@@ -21,6 +23,11 @@ Hd44780_Base::Hd44780_Base( QString type, QString id )
     m_rows = 2;
     m_cols = 16;
 
+    m_clearTime   = 1520000000; // 1.52 ms (HD44780 datasheet, 270 kHz oscillator)
+    m_commandTime =   37000000; // 37 us
+    m_dataTime    =   37000000; // 37 us
+    m_strictBusy  = false;
+
     setLabelPos( 70,-82, 0);
     setShowId( true );
 }
@@ -28,6 +35,10 @@ Hd44780_Base::~Hd44780_Base(){}
 
 void Hd44780_Base::init()
 {
+    m_busyEnd     = POWER_ON_TIME;
+    m_busyWarned  = false;
+    m_startWarned = false;
+
     m_lastCircTime = Simulator::self()->circTime();
     m_lastClock = false;
     m_writeDDRAM = true;
@@ -46,6 +57,7 @@ void Hd44780_Base::init()
     
     m_DDaddr = 0;
     m_CGaddr = 0;
+    for( int i=0; i<64; i++ ) m_CGram[i] = 0;
     
     m_imgWidth  = (m_cols*6-1)*2;
     m_imgHeight = (m_rows*9-1)*2;
@@ -55,8 +67,36 @@ void Hd44780_Base::init()
     clearLcd();
 }
 
+bool Hd44780_Base::isBusy() { return Simulator::self()->circTime() < m_busyEnd; }
+
+void Hd44780_Base::setBusy( uint64_t time ) { m_busyEnd = Simulator::self()->circTime()+time; }
+
+bool Hd44780_Base::checkBusy() // Instructions received while busy are executed, unless Strict Busy is enabled
+{
+    if( !isBusy() ) return true;
+
+    uint64_t time = Simulator::self()->circTime();
+    if( time < POWER_ON_TIME ) // Pins can change while MCUs start: report only if ignored
+    {
+        if( m_strictBusy && !m_startWarned )
+        {
+            m_startWarned = true;
+            qDebug() << "    Warning!!"<<idLabel()<<"instruction ignored at"<<time/1e9<<"ms: display needs"<<POWER_ON_TIME/1e9<<"ms to start\n";
+        }
+    }
+    else if( !m_busyWarned )
+    {
+        m_busyWarned = true;
+        if( m_strictBusy ) qDebug() << "    Warning!!"<<idLabel()<<"instruction received while busy at"<<time/1e9<<"ms: ignored\n";
+        else               qDebug() << "    Warning!!"<<idLabel()<<"instruction received while busy at"<<time/1e9<<"ms: real hardware will ignore it\n";
+    }
+    return !m_strictBusy;
+}
+
 void Hd44780_Base::writeData( int data )
 {
+    setBusy( m_dataTime );
+
     if( m_writeDDRAM )                                 // Write to DDRAM
     {
         m_DDram[m_DDaddr] = data;
@@ -83,6 +123,8 @@ void Hd44780_Base::writeData( int data )
 void Hd44780_Base::proccessCommand( int command )
 {
     //qDebug() << "Hd44780_Base::proccessCommand: " << command;
+    setBusy( (command > 0 && command < 4) ? m_clearTime : m_commandTime );
+
     if( command == 0 )  return;
     if( command & 128){ setDDaddr( command-128 );return; } //1....... Set DDRAM address    Sets the DDRAM address. DDRAM data are sent and received after this setting 37 μs
     if( command & 64) { setCGaddr( command-64 ); return; } //01...... Set CGRAM address    Sets the CGRAM address. CGRAM data are sent and received after this setting 37 μs
@@ -169,7 +211,7 @@ void Hd44780_Base::cursorHome()
 void Hd44780_Base::setDDaddr( int addr )
 {
     if( (m_lineLength==40) && (addr>63) ) addr -= 24;
-    m_DDaddr = addr & 0b01111111;
+    m_DDaddr = (addr & 0b01111111) % 80; // DDRAM size is 80
     
     m_writeDDRAM = true;
 }

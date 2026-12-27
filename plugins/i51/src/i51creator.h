@@ -15,6 +15,9 @@ class I51Creator : public McuCreator
 
         Cpu8bits* createCore( eMcu* eMcu ) override;
 
+        Interrupt* newInterrupt( QString name, uint16_t vector ) override;
+        void watchIntFlag( Interrupt* iv, QString flag ) override;
+
         McuPort*  newMcuPort( QString name ) override;
         McuTimer* newTimer( QString name, int type ) override;
         McuUsart* newUsart( QString name, int number ) override;

@@ -34,6 +34,7 @@
 #include "currentwidget.h"
 #include "thememanager.h"
 #include "simuconverter.h"
+#include "batchtest.h"
 
 Circuit* Circuit::m_pSelf = nullptr;
 
@@ -214,7 +215,7 @@ void Circuit::loadCircuit( QString filePath )
         qDebug() << "Circuit Loaded: ";
         qDebug() << filePath;
     }
-    if( isSimu ) showNotLoaded();
+    showNotLoaded();
 }
 
 bool Circuit::convertSimu( QString &doc ) // Convert old .simu file to current format
@@ -232,12 +233,12 @@ bool Circuit::convertSimu( QString &doc ) // Convert old .simu file to current f
     return false;
 }
 
-void Circuit::showNotLoaded() // Inform about Components in .simu file not available in this version
+void Circuit::showNotLoaded() // Inform about Components in file not available in this version: they will be lost if saved
 {
     if( m_notLoaded.isEmpty() ) return;
 
     qDebug() << "Components not loaded:" << m_notLoaded;
-    if( !CircuitWidget::self()->isHiddenGui() )
+    if( !CircuitWidget::self()->isHiddenGui() && !BatchTest::isRunning() ) // Don't block batch tests
     {
         QStringList list = m_notLoaded.mid( 0, 20 );
         if( m_notLoaded.size() > 20 ) list.append("...");
@@ -610,11 +611,10 @@ void Circuit::importCircuit()
 
     QString doc = fileToString( filePath, "Circuit::importCirc" );
     if( isSimu && !convertSimu( doc ) ) return;
-    QApplication::clipboard()->setText( doc );
 
     m_eventpoint = QPointF(0,0);
-    paste( QPointF(0,0) );
-    if( isSimu ) showNotLoaded();
+    pasteDoc( doc, QPointF(0,0) );
+    showNotLoaded();
 }
 
 void Circuit::addNode( Node* node )
@@ -715,6 +715,7 @@ void Circuit::removeConnector( Connector* conn )
 {
     if( !m_connList.contains(conn) ) return;
     conn->remove();
+    Simulator::self()->remFromUpdateList( conn ); // It can be deleted much later
     m_connList.removeOne( conn );
     m_compMap.remove( conn->getUid() );
     if( !m_removedComps.contains( conn ) ) m_removedComps.append( conn );
@@ -1009,6 +1010,11 @@ void Circuit::copy( QPointF eventpoint )
 
 void Circuit::paste( QPointF eventpoint )
 {
+    pasteDoc( QApplication::clipboard()->text(), eventpoint );
+}
+
+void Circuit::pasteDoc( QString circuit, QPointF eventpoint )
+{
     if( m_conStarted ) return;
     if( m_simulator->isRunning() ) CircuitWidget::self()->powerCircOff();
 
@@ -1018,8 +1024,6 @@ void Circuit::paste( QPointF eventpoint )
     for( QGraphicsItem*item : selectedItems() ) item->setSelected( false );
 
     m_deltaMove = toGrid( eventpoint ) - m_eventpoint;
-
-    QString circuit = QApplication::clipboard()->text();
 
     beginUndoStep();
     loadStrDoc( circuit );

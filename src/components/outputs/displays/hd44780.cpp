@@ -14,6 +14,7 @@
 #include "iopin.h"
 #include "utils.h"
 
+#include "boolprop.h"
 #include "intprop.h"
 
 #define tr(str) simulideTr("Hd44780",str)
@@ -64,29 +65,69 @@ Hd44780::Hd44780( QString type, QString id )
 
         new IntProp <Hd44780>("Cols", tr("Columns"), ""
                              , this, &Hd44780::cols, &Hd44780::setCols ,0,"uint"  ),
+
+        new BoolProp<Hd44780>("StrictBusy", tr("Ignore commands while busy"), ""
+                             , this, &Hd44780::strictBusy, &Hd44780::setStrictBusy ),
     }, groupNoCopy} );
 }
 Hd44780::~Hd44780(){}
 
 void Hd44780::updateStep() { update(); }
 
-void Hd44780::initialize() { Hd44780_Base::init(); }
+void Hd44780::initialize()
+{
+    Hd44780_Base::init();
+
+    m_reading  = false;
+    m_readByte = 0;
+    m_ignore   = false;
+    releaseBus();
+}
 
 void Hd44780::stamp()
 {
     m_pinEn->changeCallBack( this );// Register for clk changes callback
+    m_pinRW->changeCallBack( this );// Data pins must be released if RW goes Low
+
+    bool rwWarning = !m_pinRW->isConnected(); // Pullup keeps it High: always reading
+    m_pinRW->warning( rwWarning );
+    if( rwWarning ) qDebug() << "    Warning!!"<<idLabel()<<"RW pin not connected: nothing can be written. Connect it to Gnd if not used\n";
 }
 
 void Hd44780::voltChanged()             // Called when clock Pin changes 
 {
-    if( m_pinEn->getInpState() )                      // Clk Pin is High
+    bool enable = m_pinEn->getInpState();
+    bool read   = m_pinRW->getInpState();
+
+    if( enable )                                      // Clk Pin is High
     {
+        if( !m_lastClock )                            // Rising edge
+        {
+            m_reading = read;
+            if( read ) driveBus();
+        }
+        else if( m_reading && !read ) releaseBus();
         m_lastClock = true;
-        return; 
+        return;
     }else{                                             // Clk Pin is Low
         if( m_lastClock == false ) return;         // Not a Falling edge
         m_lastClock = false;
     }
+    if( m_reading || read )                        // End of Read cycle
+    {
+        bool done = m_dataLength == 8 || m_nibble == 1;
+        if( m_dataLength == 4 ) m_nibble = 1-m_nibble;
+
+        if( m_reading ) releaseBus();
+        if( m_reading && done && m_readRS && (!m_strictBusy || checkBusy()) )
+        {
+            updtAddress();
+            setBusy( m_dataTime );
+        }
+        m_reading = false;
+        return;
+    }
+    if( m_dataLength == 8 || m_nibble == 0 ) m_ignore = !checkBusy();
                                    // We Had  a Falling Edge: Read input
     if( m_dataLength == 8 )                                // 8 bit mode
     {
@@ -115,26 +156,69 @@ void Hd44780::voltChanged()             // Called when clock Pin changes
             m_nibble = 0;
     }   }
 
-    if( m_pinRW->getInpState() ) // Read
+    if( m_ignore ) return;
+
+    // Write: Get RS state: data or command
+    if( m_pinRS->getInpState() ) writeData( m_input );
+    else                         proccessCommand( m_input );
+}
+
+void Hd44780::runEvent() // Instruction finished while reading Busy flag
+{
+    if( m_reading && !m_readRS && (m_dataLength == 8 || m_nibble == 0) ) driveBus();
+}
+
+void Hd44780::driveBus() // Read cycle: output data while Enable is High
+{
+    if( m_dataLength == 8 || m_nibble == 0 )
     {
-        if( m_pinRS->getInpState() ) readData();
-        else                         readBusy();
+        m_readRS   = m_pinRS->getInpState();
+        m_readByte = m_readRS ? readData() : readBusy();
     }
-    else // Write: Get RS state: data or command
+    if( !m_readRS && isBusy() ) // Busy flag must change if Enable is still High when instruction finishes
     {
-        if( m_pinRS->getInpState() ) writeData( m_input );
-        else                         proccessCommand( m_input );
+        Simulator::self()->cancelEvents( this );
+        Simulator::self()->addEvent( m_busyEnd-Simulator::self()->circTime(), this );
+    }
+    uint8_t data = m_readByte;
+    if( m_dataLength == 4 && m_nibble == 1 ) data <<= 4;  // Low nibble in D4-D7
+
+    for( int i=(m_dataLength == 8) ? 0 : 4; i<8; i++ )
+    {
+        m_dataPin[i]->setOutState( data & 1<<i );
+        m_dataPin[i]->setPinMode( output );
     }
 }
 
-void Hd44780::readData()
+void Hd44780::releaseBus()
 {
-
+    for( IoPin* pin : m_dataPin ) pin->setPinMode( input );
 }
 
-void Hd44780::readBusy()
+uint8_t Hd44780::readData()
 {
+    return m_writeDDRAM ? m_DDram[m_DDaddr] : m_CGram[m_CGaddr];
+}
 
+uint8_t Hd44780::readBusy() // Busy flag in bit 7, address counter in bits 0-6
+{
+    uint8_t busy = isBusy() ? 0x80 : 0;
+
+    if( !m_writeDDRAM ) return busy | m_CGaddr;
+
+    if( m_lineLength == 40 && m_DDaddr > 39 ) return busy | (m_DDaddr+24); // Second line starts at 0x40
+    return busy | m_DDaddr;
+}
+
+void Hd44780::updtAddress() // Data was read: update address counter (reading doesn't shift the display)
+{
+    if( m_writeDDRAM )
+    {
+        m_DDaddr += m_direction;
+        if( m_DDaddr > 79 ) m_DDaddr = 0;
+        if( m_DDaddr < 0  ) m_DDaddr = 79;
+    }
+    else if( ++m_CGaddr > 63 ) m_CGaddr = 0;
 }
 
 void Hd44780::initPuPin( int n, QString l, IoPin* pin )

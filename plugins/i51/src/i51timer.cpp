@@ -39,6 +39,7 @@ void I51Timer::initialize()
     m_ovfMatch = 0x1FFF;
     m_ovfPeriod = m_ovfMatch+1;
     m_gate = 0;
+    m_clkEdge = 0; // External clock: count falling edges
 }
 
 void I51Timer::voltChanged()
@@ -114,8 +115,8 @@ void I51Timer::updtCycles() // Recalculate ovf, comps, etc
         case 2: // 8 bits
         {
             //m_ovfMatch = m_ovfPeriod-m_countH;
-            m_countVal   = COUNT_H;
-            m_countStart = COUNT_H;
+            m_countVal   = COUNT_L;
+            m_countStart = COUNT_H; // Reload value at overflow
         } break;
         case 3: // 8+8 bits
         {

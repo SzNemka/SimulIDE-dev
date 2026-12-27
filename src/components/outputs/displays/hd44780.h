@@ -26,12 +26,21 @@ class Hd44780 : public Hd44780_Base, public eElement
         virtual void stamp() override;
         virtual void updateStep() override;
         virtual void voltChanged() override;
+        virtual void runEvent() override;
 
         void showPins( bool show );
 
     private:
-        void readData();
-        void readBusy();
+        uint8_t readData();
+        uint8_t readBusy();
+        void driveBus();
+        void releaseBus();
+        void updtAddress();
+
+        bool m_reading;     // Current Enable cycle is a Read
+        bool m_readRS;      // Reading data (true) or Busy flag + address (false)
+        uint8_t m_readByte;
+        bool m_ignore;      // Byte received while busy (both nibbles must be ignored)
 
         void initPuPin( int n, QString l, IoPin* pin );
         IoPin* m_pinRS;

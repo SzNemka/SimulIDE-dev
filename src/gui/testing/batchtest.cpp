@@ -5,12 +5,14 @@
  *                                                                         *
  ***( see copyright.txt file at root folder )*******************************/
 
+#include <QCoreApplication>
 #include <QTimer>
 #include <QDebug>
 
 #include "batchtest.h"
 #include "component.h"
 #include "circuitwidget.h"
+#include "circuit.h"
 #include "simulator.h"
 
 bool BatchTest::m_running = false;
@@ -25,6 +27,7 @@ void BatchTest::doBatchTest( QString folder )
     if( !dir.exists() )
     {
         qDebug() <<"Folder doesn't exist:" << Qt::endl << folder;
+        QCoreApplication::exit( 1 );
         return;
     }
     m_failedTests.clear();
@@ -32,6 +35,12 @@ void BatchTest::doBatchTest( QString folder )
 
     prepareTest( dir );
 
+    if( m_circFiles.isEmpty() )
+    {
+        qDebug() << "No Circuits to test in:" << Qt::endl << folder;
+        QCoreApplication::exit( 1 );
+        return;
+    }
     m_running = true;
     runNextCircuit();
 }
@@ -67,15 +76,17 @@ void BatchTest::runNextCircuit()
             qDebug() << m_failedTests.size() << "Tests failed:";
             for( QString file : m_failedTests ) qDebug() << file;
         }
+        Circuit::self()->clearCircuit(); // Components must be deleted before closing
+        QCoreApplication::exit( m_failedTests.isEmpty() ? 0 : 1 ); // Exit code for scripts
         return;
     }
     m_currentFile = m_circFiles.takeFirst();
 
+    m_running = true; // Before loading: no message boxes
     qDebug() << "Testing" << m_currentFile;
     CircuitWidget::self()->loadCirc( m_currentFile );
 
     m_testUnits.clear();
-    m_running = true;
     CircuitWidget::self()->powerCircOn();   // Test units in this Circuit are added here
 
     if( m_testUnits.isEmpty() )
